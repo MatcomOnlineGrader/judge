@@ -24,6 +24,7 @@ COMPOSE_FILE="docker/prod/docker-compose.yml"
 COMPOSE_PROJECT="prod"
 PYTHON="environ/bin/python3"
 SITE_HOST="matcomgrader.com"
+BUILD_CACHE_LIMIT="10gb"
 
 # Colors for output
 RED='\033[0;31m'
@@ -136,6 +137,10 @@ main() {
 
     # Old images are left dangling after each build
     docker image prune -f >/dev/null
+    # The build cache grows with every deploy until it fills the disk. Trim it
+    # to a size that still holds the layers the next build reuses.
+    docker builder prune -f --max-used-space "$BUILD_CACHE_LIMIT" >/dev/null ||
+        log_error "Could not trim the build cache; free space with: docker builder prune"
 
     compose ps api nginx grader grader-2
     log_info "Deploy completed successfully!"

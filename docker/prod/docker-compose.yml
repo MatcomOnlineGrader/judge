@@ -1,11 +1,12 @@
 version: "3.8"
 
-# CPU pinning (host has 10 vCPUs: 0-9). Cores 8 and 9 belong to the two graders,
+# CPU pinning (host has 6 vCPUs: 0-5). Cores 4 and 5 belong to the two graders,
 # one each, so their timings don't depend on web/DB load; every other service
 # uses *other_cores. Both sides are needed, or Docker would still schedule other
-# containers on the graders' cores. Re-derive with `nproc` if the host changes.
+# containers on the graders' cores. Re-derive with `nproc` if the host changes:
+# a cpuset naming a core the host lacks keeps that container from starting.
 # (`deploy.resources` is ignored outside Swarm, hence `cpuset`.)
-x-other-cores: &other_cores "0-7"
+x-other-cores: &other_cores "0-3"
 
 # Shared by both graders. Each one gives safeexec its own range of user ids
 # (SAFEEXEC_UIDS) so submissions from different graders never share a user id,
@@ -91,21 +92,27 @@ services:
     build:
       context: ../..
       dockerfile: docker/common/dockerfile.grader
-    cpuset: "8"
+    cpuset: "4"
     environment:
       - SAFEEXEC_UIDS=10000-19999
       - ISOLATE_BOX=0
   grader-2:
     <<: *grader
     pull_policy: never
-    cpuset: "9"
+    cpuset: "5"
     environment:
       - SAFEEXEC_UIDS=20000-29999
       - ISOLATE_BOX=1
   ######################################################################
   # Monitoring
+  #
+  # Optional: these services are in the `monitoring` profile, so they start
+  # only when it is named (`docker compose --profile monitoring up -d`). Without
+  # them, gunicorn skips its metrics and nginx answers /prometheus/ and
+  # /grafana/ with an error.
   ######################################################################
   prometheus:
+    profiles: [monitoring]
     image: prom/prometheus:latest
     cpuset: *other_cores
     volumes:
@@ -129,6 +136,7 @@ services:
       - "host.docker.internal:host-gateway"
     restart: unless-stopped
   grafana:
+    profiles: [monitoring]
     image: grafana/grafana:latest
     cpuset: *other_cores
     env_file:
@@ -146,6 +154,7 @@ services:
       - prometheus
     restart: unless-stopped
   postgres_exporter:
+    profiles: [monitoring]
     image: prometheuscommunity/postgres-exporter:latest
     cpuset: *other_cores
     environment:
@@ -153,6 +162,7 @@ services:
     depends_on:
       - database
   node_exporter:
+    profiles: [monitoring]
     image: quay.io/prometheus/node-exporter:latest
     # host network/pid namespaces don't exempt it from the cgroup cpuset
     cpuset: *other_cores
@@ -164,6 +174,7 @@ services:
     volumes:
       - '/:/host:ro,rslave'
   statsd_exporter:
+    profiles: [monitoring]
     image: prom/statsd-exporter
     cpuset: *other_cores
 
