@@ -47,6 +47,112 @@ The grader image is x86_64, like production, so it is built and run as
   Docker Desktop users should enable *Settings → General → Use Rosetta for
   x86/amd64 emulation*.
 
+## Production
+
+Production runs on one Linux server with Docker Compose, from
+`docker/prod/docker-compose.yml`. Cloudflare sits in front of it: it serves the
+site's DNS and HTTPS, and connects to the nginx container on the server.
+
+### Deploying updates
+
+On the server, from the repository checkout (`/root/judge`), run:
+
+```bash
+./scripts/deploy.sh
+```
+
+It pulls the latest `master`, builds the new images, applies the migrations,
+collects the static files, and replaces the api, nginx and the two graders. The
+top of the script describes each step. To try out a branch, check it out and
+run `DEPLOY_BRANCH=my-branch ./scripts/deploy.sh`.
+
+### Setting up a new server
+
+`scripts/setup-server.sh` turns a fresh Ubuntu 24.04 server (x86_64) into the
+running site: it installs Docker and the other packages it needs, turns on the
+firewall, starts the database and deploys. It checks the server and the files
+below before it changes anything, and it is safe to run again.
+
+Before running it, as root on the server:
+
+1. **Clone the repository.** Make an SSH key with `ssh-keygen -t ed25519`, add
+   its public key to the GitHub repository as a read-only deploy key, and run
+   `git clone git@github.com:MatcomOnlineGrader/judge.git /root/judge`.
+2. **Copy the files that are not in git** from the old server, or create them
+   again:
+
+   | What | Where |
+   | --- | --- |
+   | App settings and secrets | `settings.ini` in the repository root (template: `settings.ini.template`) |
+   | Cloudflare Origin CA certificate | `/etc/matcomgrader/ssl/origin.pem` and `origin.key` (or make a new one in Cloudflare under SSL/TLS → Origin Server) |
+   | Credentials `backup.sh` uploads with | a dotfile in root's home directory (only for `--backups`) |
+   | Grafana's admin login | `docker/prod/grafana.env` (only for `--monitoring`) |
+
+Then run it from the checkout. It deploys the branch that is checked out:
+
+```bash
+cd /root/judge
+./scripts/setup-server.sh
+```
+
+- `--restore FOLDER` replaces the database, media and problems with the three
+  files `backup.sh` makes (`judge.sql`, `media.tar.gz` and `problems.tar.gz`,
+  or their day-numbered names), found in `FOLDER`. Nothing of the current data
+  remains. It checks the files first, and stops before deleting anything if
+  one is incomplete or damaged.
+- `--backups` runs `backup.sh` every night at 00:00.
+- `--monitoring` also starts Prometheus and Grafana (see "Monitoring" below).
+
+The graders each have a core of their own, so their run times don't depend on
+web traffic. `docker/prod/docker-compose.yml` pins them for a 6-core server. On
+a server with fewer cores the script stops: change the `cpuset` values to fit,
+and commit the change, because `deploy.sh` refuses to run with local changes.
+
+When the script is done, finish by hand:
+
+1. **Point the DNS at the server.** In Cloudflare, change the records that
+   point to the old server's IP (the site and `www`) to the new IP, and keep
+   them proxied. The SSL mode stays "Full (strict)". Don't change the email
+   records: they must stay "DNS only".
+2. **Check the site.** Open it over HTTPS, log in, and submit some solutions
+   whose results you know. Compare their run times with the old server's,
+   because the time limits depend on the CPU speed.
+
+### Moving to a new server
+
+Ahead of time, set up the new server with `--restore` and a recent backup, and
+test it at `http://<new server IP>/`. Don't use `--backups` yet: both servers
+upload to the same backup files, so the new server's test data would replace
+real backups. On the day of the move:
+
+1. On the old server, stop the site, so nothing changes after the last backup.
+   Visitors see an error page until the move is done.
+
+   ```bash
+   docker compose -p prod -f docker/prod/docker-compose.yml stop api grader grader-2
+   ```
+
+2. On the old server, run `~/judge/backup.sh`. Then remove its line from the
+   crontab, so the old server makes no more backups.
+3. On the new server, run
+   `./scripts/setup-server.sh --restore FOLDER --backups` with the files of
+   that last backup.
+4. Switch the DNS, and check the site.
+
+### Monitoring
+
+Prometheus, Grafana and the exporters that feed them are in the `monitoring`
+Compose profile, so they don't start unless you ask for them, with
+`./scripts/setup-server.sh --monitoring`. They are at `/prometheus/` (behind
+the login in `docker/prod/web-config.yml`) and `/grafana/`. gunicorn looks for
+its metrics service only when it starts, so if monitoring starts after the
+api, gunicorn's metrics begin at the next deploy. To turn monitoring off, run:
+
+```bash
+docker compose -p prod -f docker/prod/docker-compose.yml stop \
+    prometheus grafana postgres_exporter node_exporter statsd_exporter
+```
+
 ## Contributing
 
 We welcome contributions! Join our Discord community to discuss features, report bugs, or get help with development.

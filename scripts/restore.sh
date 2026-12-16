@@ -1,20 +1,28 @@
 #!/bin/bash
 
 # Database and Media Restore Script
-# This script restores a PostgreSQL database and media files to Docker containers
-# Usage: ./restore_script.sh [FOLDER_PATH]
-# Example: ./restore_script.sh ~/Downloads
+# Replaces the database, the media files and the problems' tests in the Docker
+# containers with a backup: nothing of the current data remains. The backup
+# files are checked before anything is deleted.
+# Usage: ./scripts/restore.sh [FOLDER_PATH]
+# Example: ./scripts/restore.sh ~/Downloads
+#
+# It restores into the dev containers. For production, name its containers:
+#   DB_CONTAINER_NAME=prod-database API_CONTAINER_NAME=prod-api ./scripts/restore.sh FOLDER
 
 set -euo pipefail  # Exit on error, undefined variables, and pipe failures
 
 # Configuration
-DB_CONTAINER_NAME="dev-database"
-API_CONTAINER_NAME="dev-api"
+DB_CONTAINER_NAME="${DB_CONTAINER_NAME:-dev-database}"
+API_CONTAINER_NAME="${API_CONTAINER_NAME:-dev-api}"
 DB_NAME="judge"
 DB_USER="judge"
 SQL_FILE="judge.sql"
 MEDIA_FILE="media.tar.gz"
 PROBLEMS_FILE="problems.tar.gz"
+# Where the api container keeps them (MEDIA_ROOT and PROBLEMS_FOLDER)
+MEDIA_FOLDER="/var/www/judge/media"
+PROBLEMS_FOLDER="/problems"
 
 # Get folder path from command line argument or use current directory
 RESTORE_FOLDER="${1:-.}"
@@ -101,115 +109,95 @@ execute_psql() {
     local container_id="$1"
     local command="$2"
     local database="${3:-postgres}"
-    
-    docker exec -i "$container_id" psql -h localhost -U $DB_USER -d "$database" -c "$command"
+
+    docker exec "$container_id" psql -v ON_ERROR_STOP=1 -h localhost -U $DB_USER -d "$database" -c "$command"
 }
 
-# Function to restore database
+# Runs before anything is deleted, so a cut or damaged backup stops the
+# restore while the current data is still intact. pg_dump ends every complete
+# dump with a "dump complete" comment.
+check_backup_files() {
+    local archive
+
+    log_info "Checking the backup files..."
+    if ! tail -c 1000 "$SQL_PATH" | grep -q "PostgreSQL database dump complete"; then
+        log_error "$(basename "$SQL_PATH") is incomplete: it lacks pg_dump's closing line."
+        exit 1
+    fi
+    for archive in "$MEDIA_PATH" "$PROBLEMS_PATH"; do
+        if ! gzip -t "$archive"; then
+            log_error "$(basename "$archive") is damaged."
+            exit 1
+        fi
+    done
+}
+
+# Replaces the database with the dump. The dump loads in one transaction that
+# stops at the first error, so the result is either the whole backup or an
+# empty database, and no client sees half-loaded tables meanwhile.
 restore_database() {
     local container_id="$1"
-    local sql_path
-    
-    log_info "Starting database restoration process..."
-    
-    # Locate SQL file
-    sql_path=$(find_backup_file "$SQL_FILE")
-    
-    # Copy SQL file to container
-    log_info "Copying $(basename "$sql_path") to container..."
-    docker cp "$sql_path" "$container_id:/$SQL_FILE"
-    
-    # Disconnect all clients and drop database
-    log_info "Disconnecting clients from database '$DB_NAME'..."
-    execute_psql "$container_id" \
-        "UPDATE pg_database SET datallowconn = 'false' WHERE datname = '$DB_NAME';" \
-        "postgres" || log_warn "Could not prevent new connections (database might not exist)"
-    
-    execute_psql "$container_id" \
-        "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '$DB_NAME' AND pid <> pg_backend_pid();" \
-        "postgres" || log_warn "Could not terminate existing connections"
-    
-    # Drop and recreate database
-    log_info "Dropping existing database '$DB_NAME'..."
-    execute_psql "$container_id" "DROP DATABASE IF EXISTS $DB_NAME;" "postgres"
-    
-    log_info "Creating new database '$DB_NAME'..."
-    execute_psql "$container_id" "CREATE DATABASE $DB_NAME OWNER $DB_USER;" "postgres"
-    
-    # Restore database from SQL file
-    log_info "Restoring database from $SQL_FILE..."
-    docker exec -i "$container_id" sh -c "psql -U $DB_USER -d $DB_NAME < /$SQL_FILE"
-    
-    # Clean up SQL file from container
-    docker exec "$container_id" rm "/$SQL_FILE"
-    
-    log_info "Database restoration completed successfully!"
+
+    # FORCE disconnects the clients (the api, a grader) first
+    log_info "Replacing database '$DB_NAME'..."
+    execute_psql "$container_id" "DROP DATABASE IF EXISTS $DB_NAME WITH (FORCE);"
+    execute_psql "$container_id" "CREATE DATABASE $DB_NAME OWNER $DB_USER;"
+
+    log_info "Loading $(basename "$SQL_PATH") (this takes a while)..."
+    docker exec -i "$container_id" psql -q -v ON_ERROR_STOP=1 --single-transaction \
+        -U $DB_USER -d $DB_NAME -f - <"$SQL_PATH" >/dev/null
+
+    log_info "Database restored."
 }
 
-# Function to restore media files
-restore_media() {
+# Replaces everything in a folder of the api container with an archive's
+# contents. The folder is emptied, not removed: /problems is a volume's mount
+# point. Without the emptying, files deleted since the backup would remain,
+# and the grader runs every file in a problem's inputs and outputs folders.
+replace_folder() {
     local container_id="$1"
-    local media_path
-    
-    log_info "Starting media files restoration..."
-    
-    # Locate media file
-    media_path=$(find_backup_file "$MEDIA_FILE")
-    
-    # Copy and extract media files
-    log_info "Copying and extracting $(basename "$media_path")..."
-    docker exec "$container_id" mkdir -p /var/www/judge/media
-    docker cp "$media_path" "$container_id:/var/www/judge/$MEDIA_FILE"
-    docker exec "$container_id" tar -xzf "/var/www/judge/$MEDIA_FILE" -C /var/www/judge/media
-    docker exec "$container_id" rm "/var/www/judge/$MEDIA_FILE"
-    
-    log_info "Media files restoration completed!"
-}
+    local folder="$2"
+    local archive="$3"
 
-# Function to restore problems
-restore_problems() {
-    local container_id="$1"
-    local problems_path
-    
-    log_info "Starting problems restoration..."
-    
-    # Locate problems file
-    problems_path=$(find_backup_file "$PROBLEMS_FILE")
-    
-    # Copy and extract problems
-    log_info "Copying and extracting $(basename "$problems_path")..."
-    docker cp "$problems_path" "$container_id:/$PROBLEMS_FILE"
-    docker exec "$container_id" tar -xzf "/$PROBLEMS_FILE" -C /problems
-    docker exec "$container_id" rm "/$PROBLEMS_FILE"
-    
-    log_info "Problems restoration completed!"
+    log_info "Replacing $folder with $(basename "$archive")..."
+    docker exec "$container_id" sh -c "mkdir -p '$folder' && find '$folder' -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
+    docker exec -i "$container_id" tar -xzf - -C "$folder" <"$archive"
 }
 
 # Main execution
 main() {
     log_info "Starting restoration process..."
     log_info "Using restore folder: $RESTORE_FOLDER"
-    
+
     # Check if restore folder exists
     if [[ ! -d "$RESTORE_FOLDER" ]]; then
         log_error "Restore folder '$RESTORE_FOLDER' does not exist!"
         exit 1
     fi
-    
+
+    # Find and check every file before changing anything
+    SQL_PATH=$(find_backup_file "$SQL_FILE")
+    MEDIA_PATH=$(find_backup_file "$MEDIA_FILE")
+    PROBLEMS_PATH=$(find_backup_file "$PROBLEMS_FILE")
+    check_backup_files
+
     # Get container IDs
     DB_CONTAINER_ID=$(get_container_id "$DB_CONTAINER_NAME")
     API_CONTAINER_ID=$(get_container_id "$API_CONTAINER_NAME")
-    
+
     log_info "Found database container: $DB_CONTAINER_ID"
     log_info "Found API container: $API_CONTAINER_ID"
-    
-    # Restore database
+
     restore_database "$DB_CONTAINER_ID"
-    
-    # Restore media and problems
-    restore_media "$API_CONTAINER_ID"
-    restore_problems "$API_CONTAINER_ID"
-    
+    replace_folder "$API_CONTAINER_ID" "$MEDIA_FOLDER" "$MEDIA_PATH"
+    replace_folder "$API_CONTAINER_ID" "$PROBLEMS_FOLDER" "$PROBLEMS_PATH"
+
+    # Each gunicorn worker caches query results and whole pages in its own
+    # memory (LocMemCache), some for a day, so a running api would keep
+    # serving the old data
+    log_info "Restarting the api, so it forgets what it cached from the old data..."
+    docker restart "$API_CONTAINER_ID" >/dev/null
+
     log_info "All restoration tasks completed successfully!"
 }
 
@@ -221,6 +209,10 @@ if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo ""
     echo "Arguments:"
     echo "  FOLDER_PATH    Path to folder containing restore files (default: current directory)"
+    echo ""
+    echo "Environment (the containers to restore into):"
+    echo "  DB_CONTAINER_NAME    default: dev-database (production: prod-database)"
+    echo "  API_CONTAINER_NAME   default: dev-api (production: prod-api)"
     echo ""
     echo "Required files in folder (plain or day-rotated, e.g. judge.2.sql):"
     echo "  - $SQL_FILE"
