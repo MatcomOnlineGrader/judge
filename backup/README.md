@@ -10,7 +10,8 @@ nothing in Dropbox can be read.
 
 ## How it works
 
-Cron runs `backup/backup.sh` at 00:00 server time. It dumps the database on the
+Cron runs `backup/backup.sh` every night at midnight US Eastern time.
+`setup.sh` turns that into the server's own time when it adds the job. It dumps the database on the
 host into a temporary folder (`pg_dump`, as the old `backup.sh` did), then runs
 `backup/run.sh resticprofile backup`, and deletes the dump when that ends.
 `run.sh` builds the image in `Dockerfile` and runs one short-lived container per
@@ -26,8 +27,8 @@ then takes one snapshot of `/database`, `/media` and `/problems`, so all three
 always come from the same night. It keeps 7 daily, 4 weekly and 6 monthly
 snapshots. Each snapshot is complete on its own, and files that didn't change
 are stored once for all of them. Deleting the data of forgotten snapshots
-(prune) rewrites files in Dropbox, so it runs once a week. On Sundays at 03:00,
-`run.sh resticprofile check` reads a random tenth of the repository back and
+(prune) rewrites files in Dropbox, so it runs once a week. On Sundays, two
+hours after the backup, `run.sh resticprofile check` reads a random tenth of the repository back and
 verifies it. The logs are in `/var/log/judge-backup`.
 
 [Healthchecks.io](https://healthchecks.io) watches both jobs, one check each.
