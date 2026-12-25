@@ -58,9 +58,15 @@ fi
 
 if [[ ${1:-} == --cron ]]; then
     install -d -m 700 "$logs"
-    echo "⏰ Backup every night at 00:00, check on Sundays at 03:00 (server time)"
-    backup="0 0 * * * $here/backup.sh > $logs/backup.log 2>&1"
-    check="0 3 * * 0 $here/run.sh resticprofile check > $logs/check.log 2>&1"
+    # cron runs on the server's clock, so the backup runs at the server's hour
+    # for midnight US Eastern time (computed today: an hour later for the few
+    # weeks a year when only one of the two observes daylight saving time). The
+    # check runs two hours after it, on Sundays.
+    hour=$(date -d 'TZ="America/New_York" 00:00' +%-H)
+    check_hour=$(((hour + 2) % 24))
+    echo "⏰ Backup every night at $hour:00, check on Sundays at $check_hour:00 (server time)"
+    backup="0 $hour * * * $here/backup.sh > $logs/backup.log 2>&1"
+    check="0 $check_hour * * 0 $here/run.sh resticprofile check > $logs/check.log 2>&1"
     # Drops the older backup jobs (backup.sh at the repository root) and adds these.
     { crontab -l 2>/dev/null | grep -v -E 'backup\.sh|resticprofile check' || true; echo "$backup"; echo "$check"; } | crontab -
 fi

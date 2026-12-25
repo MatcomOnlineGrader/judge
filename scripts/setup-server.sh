@@ -75,8 +75,9 @@ usage() {
     echo "  --restore FOLDER  Replace the database, media and problems with a backup"
     echo "                    downloaded into FOLDER with backup/download.sh (see"
     echo "                    scripts/restore.sh). This deletes the current database."
-    echo "  --backups         Set up the backups and run them every night at 00:00"
-    echo "                    (backup/setup.sh --cron). Needs ~/.server/judge/backup."
+    echo "  --backups         Set up the backups and run them every night at midnight"
+    echo "                    US Eastern time (backup/setup.sh --cron). Needs"
+    echo "                    ~/.server/judge/backup."
     echo "  --monitoring      Also start Prometheus, Grafana and the exporters."
     echo "                    Needs docker/prod/grafana.env."
 }

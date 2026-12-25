@@ -100,7 +100,7 @@ cd /root/judge
   Nothing of the current data remains. It checks the backup first, and stops
   before deleting anything if the database dump is incomplete.
 - `--backups` sets up the backups (`backup/setup.sh --cron`): every night at
-  00:00 a snapshot of the database, media and problems goes to an encrypted
+  midnight US Eastern time a snapshot of the database, media and problems goes to an encrypted
   restic repository in Dropbox.
 - `--monitoring` also starts Prometheus and Grafana (see "Monitoring" below).
 
