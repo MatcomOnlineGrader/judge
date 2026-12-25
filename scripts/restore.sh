@@ -2,10 +2,13 @@
 
 # Database and Media Restore Script
 # Replaces the database, the media files and the problems' tests in the Docker
-# containers with a backup: nothing of the current data remains. The backup
-# files are checked before anything is deleted.
+# containers with a backup: nothing of the current data remains. The backup is
+# checked before anything is deleted.
 # Usage: ./scripts/restore.sh [FOLDER_PATH]
-# Example: ./scripts/restore.sh ~/Downloads
+# Example: ./scripts/restore.sh ~/Downloads/judge-backup
+#
+# FOLDER_PATH is a snapshot that backup/download.sh downloaded: it holds
+# database/judge.sql, media/ and problems/.
 #
 # It restores into the dev containers. For production, name its containers:
 #   DB_CONTAINER_NAME=prod-database API_CONTAINER_NAME=prod-api ./scripts/restore.sh FOLDER
@@ -17,9 +20,6 @@ DB_CONTAINER_NAME="${DB_CONTAINER_NAME:-dev-database}"
 API_CONTAINER_NAME="${API_CONTAINER_NAME:-dev-api}"
 DB_NAME="judge"
 DB_USER="judge"
-SQL_FILE="judge.sql"
-MEDIA_FILE="media.tar.gz"
-PROBLEMS_FILE="problems.tar.gz"
 # Where the api container keeps them (MEDIA_ROOT and PROBLEMS_FOLDER)
 MEDIA_FOLDER="/var/www/judge/media"
 PROBLEMS_FOLDER="/problems"
@@ -52,38 +52,6 @@ log_error() {
     echo -e "${RED}[ERROR]${NC} $1" >&2
 }
 
-# Function to locate a backup file in the restore folder. Accepts both the
-# plain name (judge.sql) and the day-rotated name backup.sh produces
-# (judge.<weekday>.sql). Prints the full path of the file found.
-find_backup_file() {
-    local filename="$1"
-    local stem="${filename%%.*}"
-    local ext="${filename#*.}"
-    local matches=()
-
-    if [[ -f "$RESTORE_FOLDER/$filename" ]]; then
-        matches=("$RESTORE_FOLDER/$filename")
-    else
-        shopt -s nullglob
-        matches=("$RESTORE_FOLDER/$stem".[1-7]."$ext")
-        shopt -u nullglob
-    fi
-
-    if [[ ${#matches[@]} -eq 0 ]]; then
-        log_error "Required file '$filename' (or '$stem.<N>.$ext') not found in '$RESTORE_FOLDER'!"
-        exit 1
-    fi
-
-    if [[ ${#matches[@]} -gt 1 ]]; then
-        log_error "Multiple backups match '$stem.<N>.$ext' in '$RESTORE_FOLDER'; keep only one:"
-        printf '  %s\n' "${matches[@]}" >&2
-        exit 1
-    fi
-
-    log_info "Found file: ${matches[0]}"
-    echo "${matches[0]}"
-}
-
 # Function to get container ID
 get_container_id() {
     local container_name="$1"
@@ -113,20 +81,25 @@ execute_psql() {
     docker exec "$container_id" psql -v ON_ERROR_STOP=1 -h localhost -U $DB_USER -d "$database" -c "$command"
 }
 
-# Runs before anything is deleted, so a cut or damaged backup stops the
-# restore while the current data is still intact. pg_dump ends every complete
-# dump with a "dump complete" comment.
-check_backup_files() {
-    local archive
+# Runs before anything is deleted, so an incomplete backup stops the restore
+# while the current data is still intact. pg_dump ends every complete dump with
+# a "dump complete" comment. download.sh already checked every file against the
+# snapshot.
+check_backup() {
+    local folder
 
-    log_info "Checking the backup files..."
-    if ! tail -c 1000 "$SQL_PATH" | grep -q "PostgreSQL database dump complete"; then
-        log_error "$(basename "$SQL_PATH") is incomplete: it lacks pg_dump's closing line."
+    log_info "Checking the backup..."
+    if [[ ! -s "$SQL_PATH" ]]; then
+        log_error "$SQL_PATH not found: download a backup with backup/download.sh."
         exit 1
     fi
-    for archive in "$MEDIA_PATH" "$PROBLEMS_PATH"; do
-        if ! gzip -t "$archive"; then
-            log_error "$(basename "$archive") is damaged."
+    if ! tail -c 1000 "$SQL_PATH" | grep -q "PostgreSQL database dump complete"; then
+        log_error "$SQL_PATH is incomplete: it lacks pg_dump's closing line."
+        exit 1
+    fi
+    for folder in "$MEDIA_PATH" "$PROBLEMS_PATH"; do
+        if [[ ! -d "$folder" ]]; then
+            log_error "$folder not found: download a backup with backup/download.sh."
             exit 1
         fi
     done
@@ -150,18 +123,19 @@ restore_database() {
     log_info "Database restored."
 }
 
-# Replaces everything in a folder of the api container with an archive's
-# contents. The folder is emptied, not removed: /problems is a volume's mount
+# Replaces everything in a folder of the api container with a folder of the
+# backup. The folder is emptied, not removed: /problems is a volume's mount
 # point. Without the emptying, files deleted since the backup would remain,
 # and the grader runs every file in a problem's inputs and outputs folders.
+# docker cp creates the files as root, the user the api runs as.
 replace_folder() {
     local container_id="$1"
     local folder="$2"
-    local archive="$3"
+    local source="$3"
 
-    log_info "Replacing $folder with $(basename "$archive")..."
+    log_info "Replacing $folder with $source..."
     docker exec "$container_id" sh -c "mkdir -p '$folder' && find '$folder' -mindepth 1 -maxdepth 1 -exec rm -rf {} +"
-    docker exec -i "$container_id" tar -xzf - -C "$folder" <"$archive"
+    docker cp "$source/." "$container_id:$folder"
 }
 
 # Main execution
@@ -175,11 +149,11 @@ main() {
         exit 1
     fi
 
-    # Find and check every file before changing anything
-    SQL_PATH=$(find_backup_file "$SQL_FILE")
-    MEDIA_PATH=$(find_backup_file "$MEDIA_FILE")
-    PROBLEMS_PATH=$(find_backup_file "$PROBLEMS_FILE")
-    check_backup_files
+    # Check the backup before changing anything
+    SQL_PATH="$RESTORE_FOLDER/database/judge.sql"
+    MEDIA_PATH="$RESTORE_FOLDER/media"
+    PROBLEMS_PATH="$RESTORE_FOLDER/problems"
+    check_backup
 
     # Get container IDs
     DB_CONTAINER_ID=$(get_container_id "$DB_CONTAINER_NAME")
@@ -205,24 +179,24 @@ main() {
 if [[ "${1:-}" == "--help" || "${1:-}" == "-h" ]]; then
     echo "Usage: $0 [FOLDER_PATH]"
     echo ""
-    echo "Restore database and media files from the specified folder."
+    echo "Restore the database, media files and problems' tests from a backup"
+    echo "downloaded with backup/download.sh."
     echo ""
     echo "Arguments:"
-    echo "  FOLDER_PATH    Path to folder containing restore files (default: current directory)"
+    echo "  FOLDER_PATH    The downloaded backup (default: current directory)"
     echo ""
     echo "Environment (the containers to restore into):"
     echo "  DB_CONTAINER_NAME    default: dev-database (production: prod-database)"
     echo "  API_CONTAINER_NAME   default: dev-api (production: prod-api)"
     echo ""
-    echo "Required files in folder (plain or day-rotated, e.g. judge.2.sql):"
-    echo "  - $SQL_FILE"
-    echo "  - $MEDIA_FILE" 
-    echo "  - $PROBLEMS_FILE"
+    echo "The folder holds:"
+    echo "  - database/judge.sql"
+    echo "  - media/"
+    echo "  - problems/"
     echo ""
-    echo "Examples:"
-    echo "  $0                    # Use current directory"
-    echo "  $0 ~/Downloads        # Use Downloads folder"
-    echo "  $0 /path/to/backups   # Use specific path"
+    echo "Example:"
+    echo "  backup/download.sh latest ~/Downloads/judge-backup"
+    echo "  $0 ~/Downloads/judge-backup"
     exit 0
 fi
 

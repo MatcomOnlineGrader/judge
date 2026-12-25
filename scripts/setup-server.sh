@@ -8,6 +8,7 @@
 # Before running it (see "Setting up a new server" in README.md):
 #   - clone the repository with a GitHub deploy key
 #   - copy settings.ini and the Cloudflare Origin CA certificate into place
+#   - for --backups, copy the backup secrets to ~/.server/judge/backup
 #
 # Usage: ./scripts/setup-server.sh [--restore FOLDER] [--backups] [--monitoring]
 #
@@ -18,18 +19,20 @@
 #      repository).
 #   3. Turn on the firewall: only SSH, HTTP and HTTPS come in.
 #   4. Build the images and start the database.
-#   5. With --restore: replace the database, media and problems with a backup.
+#   5. With --restore: replace the database, media and problems with a backup
+#      downloaded with backup/download.sh.
 #   6. With --monitoring: start Prometheus, Grafana and the exporters. Before
 #      the deploy, because gunicorn looks for its metrics service only when it
 #      starts.
 #   7. Deploy the branch that is checked out (scripts/deploy.sh).
-#   8. With --backups: run backup.sh every night.
+#   8. With --backups: set up the backups and run them every night
+#      (backup/setup.sh --cron).
 
 set -euo pipefail  # Exit on error, undefined variables, and pipe failures
 
 # Configuration
 COMPOSE_FILE="docker/prod/docker-compose.yml"
-# The volume names (prod_varwww, prod_problems) that backup.sh reads come
+# The volume names (prod_varwww, prod_problems) that backup/run.sh reads come
 # from this project name
 COMPOSE_PROJECT="prod"
 SSL_DIR="/etc/matcomgrader/ssl"
@@ -69,10 +72,11 @@ usage() {
     echo "Run it as root, inside the repository checkout. Safe to run again."
     echo ""
     echo "Options:"
-    echo "  --restore FOLDER  Replace the database, media and problems with the files"
-    echo "                    backup.sh makes, found in FOLDER (see scripts/restore.sh)."
-    echo "                    This deletes the current database."
-    echo "  --backups         Run backup.sh every night at 00:00 (root's crontab)."
+    echo "  --restore FOLDER  Replace the database, media and problems with a backup"
+    echo "                    downloaded into FOLDER with backup/download.sh (see"
+    echo "                    scripts/restore.sh). This deletes the current database."
+    echo "  --backups         Set up the backups and run them every night at 00:00"
+    echo "                    (backup/setup.sh --cron). Needs ~/.server/judge/backup."
     echo "  --monitoring      Also start Prometheus, Grafana and the exporters."
     echo "                    Needs docker/prod/grafana.env."
 }
@@ -148,6 +152,9 @@ check_files() {
     [[ -f settings.ini ]] || missing+=("settings.ini: copy it from the old server, or fill in settings.ini.template")
     [[ -f "$SSL_DIR/origin.pem" ]] || missing+=("$SSL_DIR/origin.pem: the Cloudflare Origin CA certificate")
     [[ -f "$SSL_DIR/origin.key" ]] || missing+=("$SSL_DIR/origin.key: the certificate's private key")
+    if $WITH_BACKUPS && [[ ! -f "$HOME/.server/judge/backup/rclone.conf" ]]; then
+        missing+=("$HOME/.server/judge/backup/rclone.conf: the backup's Dropbox access, with restic-password and healthchecks.env (see backup/README.md)")
+    fi
     if $WITH_MONITORING && [[ ! -f docker/prod/grafana.env ]]; then
         missing+=("docker/prod/grafana.env: Grafana's admin login (GF_SECURITY_ADMIN_USER, GF_SECURITY_ADMIN_PASSWORD)")
     fi
@@ -269,12 +276,8 @@ start_monitoring() {
 }
 
 schedule_backups() {
-    if crontab -l 2>/dev/null | grep -qF "backup.sh"; then
-        log_info "backup.sh is already in root's crontab."
-    else
-        (crontab -l 2>/dev/null || true; echo "0 0 * * * $PWD/backup.sh") | crontab -
-        log_info "backup.sh will run every night at 00:00."
-    fi
+    log_info "Setting up the backups..."
+    ./backup/setup.sh --cron
 }
 
 print_next_steps() {

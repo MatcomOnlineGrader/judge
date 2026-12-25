@@ -85,7 +85,7 @@ Before running it, as root on the server:
    | --- | --- |
    | App settings and secrets | `settings.ini` in the repository root (template: `settings.ini.template`) |
    | Cloudflare Origin CA certificate | `/etc/matcomgrader/ssl/origin.pem` and `origin.key` (or make a new one in Cloudflare under SSL/TLS → Origin Server) |
-   | Credentials `backup.sh` uploads with | a dotfile in root's home directory (only for `--backups`) |
+   | Backup secrets (`restic-password`, `rclone.conf`, `healthchecks.env`) | `~/.server/judge/backup`, see `backup/README.md` (for `--backups` and `--restore`) |
    | Grafana's admin login | `docker/prod/grafana.env` (only for `--monitoring`) |
 
 Then run it from the checkout. It deploys the branch that is checked out:
@@ -95,12 +95,13 @@ cd /root/judge
 ./scripts/setup-server.sh
 ```
 
-- `--restore FOLDER` replaces the database, media and problems with the three
-  files `backup.sh` makes (`judge.sql`, `media.tar.gz` and `problems.tar.gz`,
-  or their day-numbered names), found in `FOLDER`. Nothing of the current data
-  remains. It checks the files first, and stops before deleting anything if
-  one is incomplete or damaged.
-- `--backups` runs `backup.sh` every night at 00:00.
+- `--restore FOLDER` replaces the database, media and problems with a backup
+  that `backup/download.sh` downloaded into `FOLDER` (see `backup/README.md`).
+  Nothing of the current data remains. It checks the backup first, and stops
+  before deleting anything if the database dump is incomplete.
+- `--backups` sets up the backups (`backup/setup.sh --cron`): every night at
+  00:00 a snapshot of the database, media and problems goes to an encrypted
+  restic repository in Dropbox.
 - `--monitoring` also starts Prometheus and Grafana (see "Monitoring" below).
 
 The graders each have a core of their own, so their run times don't depend on
@@ -120,10 +121,14 @@ When the script is done, finish by hand:
 
 ### Moving to a new server
 
-Ahead of time, set up the new server with `--restore` and a recent backup, and
-test it at `http://<new server IP>/`. Don't use `--backups` yet: both servers
-upload to the same backup files, so the new server's test data would replace
-real backups. On the day of the move:
+Ahead of time, copy the backup secrets to the new server, run
+`./scripts/setup-server.sh` once (it installs Docker), download a recent backup
+with `backup/download.sh latest /root/restore`, and run
+`./scripts/setup-server.sh --restore /root/restore`. Test it at
+`http://<new server IP>/`. Don't use `--backups` yet: both servers would save
+snapshots to the same repository under the same name, and the retention policy
+could keep the new server's test snapshots instead of real ones. On the day of
+the move:
 
 1. On the old server, stop the site, so nothing changes after the last backup.
    Visitors see an error page until the move is done.
@@ -132,11 +137,11 @@ real backups. On the day of the move:
    docker compose -p prod -f docker/prod/docker-compose.yml stop api grader grader-2
    ```
 
-2. On the old server, run `~/judge/backup.sh`. Then remove its line from the
-   crontab, so the old server makes no more backups.
-3. On the new server, run
-   `./scripts/setup-server.sh --restore FOLDER --backups` with the files of
-   that last backup.
+2. On the old server, run `~/judge/backup/backup.sh`. Then remove the backup
+   lines from the crontab, so the old server makes no more backups.
+3. On the new server, download that last backup with
+   `backup/download.sh latest /root/restore` (it only fetches what changed),
+   and run `./scripts/setup-server.sh --restore /root/restore --backups`.
 4. Switch the DNS, and check the site.
 
 ### Monitoring

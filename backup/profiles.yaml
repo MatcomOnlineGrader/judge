@@ -1,0 +1,49 @@
+# resticprofile config (backup/run.sh runs it from /app). Every night one snapshot
+# holds the database dump that backup.sh makes on the host (/database), the media
+# files (/media) and the problems' tests (/problems), so a restore always gets
+# all three from the same night.
+version: "1"
+
+default:
+  repository: "rclone:dropbox:judge-backup"
+  password-file: "/secrets/restic-password"
+
+  backup:
+    source:
+      - "/database"
+      - "/media"
+      - "/problems"
+    # No dump, or a truncated one, fails the run before any snapshot is taken.
+    run-before:
+      - "/app/check-dump.sh /database/judge.sql"
+{{- if .Env.HEALTHCHECKS_BACKUP_URL }}
+    # Healthchecks.io alerts when a run fails or never pings at all.
+    send-before:
+      - url: "{{ .Env.HEALTHCHECKS_BACKUP_URL }}/start"
+    send-after:
+      - url: "{{ .Env.HEALTHCHECKS_BACKUP_URL }}"
+    send-after-fail:
+      - url: "{{ .Env.HEALTHCHECKS_BACKUP_URL }}/fail"
+{{- end }}
+
+  # Keeps 7 daily, 4 weekly and 6 monthly snapshots. Deleting the data they no
+  # longer use (prune) rewrites pack files in Dropbox, so it runs once a week
+  # (Sundays, in UTC).
+  retention:
+    after-backup: true
+    keep-daily: 7
+    keep-weekly: 4
+    keep-monthly: 6
+    prune: {{ if eq .Now.Weekday.String "Sunday" }}true{{ else }}false{{ end }}
+
+  # Weekly: downloads a random tenth of the repository and verifies it.
+  check:
+    read-data-subset: "10%"
+{{- if .Env.HEALTHCHECKS_CHECK_URL }}
+    send-before:
+      - url: "{{ .Env.HEALTHCHECKS_CHECK_URL }}/start"
+    send-after:
+      - url: "{{ .Env.HEALTHCHECKS_CHECK_URL }}"
+    send-after-fail:
+      - url: "{{ .Env.HEALTHCHECKS_CHECK_URL }}/fail"
+{{- end }}
