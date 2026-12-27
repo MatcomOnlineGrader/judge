@@ -26,7 +26,6 @@ ENV DEBIAN_FRONTEND=noninteractive
 # permissions get overwritten. That's fine.
 WORKDIR /code
 RUN chmod 750 /code
-COPY --chmod=750 docker/common/ /code/docker/common/
 
 # System tools, the C/C++ toolchain and PyPy.
 # - gcc/g++ are pinned to 13.2.0, the World Finals version and the one in
@@ -95,6 +94,7 @@ RUN g++ --version | head -1 | grep -q " 13\.2\.0$" && \
 	mono --version | head -1 | grep -q "version 6\.12\."
 
 COPY --chmod=750 requirements.txt /code/
+COPY --chmod=750 docker/common/make_safeexec.sh /code/docker/common/
 # 0. Create a virtual environment
 # 1. Install the build dependencies
 # 2. Install all python dependencies.
