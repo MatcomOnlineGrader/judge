@@ -6,7 +6,10 @@
 #
 # The image is x86_64 (linux/amd64), like production. Pinning the platform
 # here lets it build on arm64 hosts (Apple Silicon) under emulation.
-FROM --platform=linux/amd64 ubuntu:24.04
+#
+# noble-20261214 is a dated release of Ubuntu 24.04. The plain 24.04 tag moves
+# to a new release every few weeks, and each move rebuilt every step below.
+FROM --platform=linux/amd64 ubuntu:noble-20261214
 
 ENV DEBIAN_FRONTEND=noninteractive
 
