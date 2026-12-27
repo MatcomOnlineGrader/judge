@@ -2,15 +2,10 @@
 # build reuses every step above the first thing that changed: a code change
 # only redoes the final copy and compilemessages, a requirements.txt change
 # the pip step, and a change under frontend/src the bundle.
-#
-# The base image is pinned by digest. A new base image invalidates every
-# cached step, and a tag can be republished. To update it, replace the digest
-# with the one `docker buildx imagetools inspect alpine:<version>` prints.
-ARG ALPINE=alpine:3.20.10@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
 
 # Build `bundle.js`, the React frontend, in its own stage. Node only exists
 # here, and the bundle is rebuilt only when the frontend sources change.
-FROM ${ALPINE} AS frontend
+FROM alpine:3.20.10 AS frontend
 RUN apk add nodejs npm
 WORKDIR /code
 COPY package.json tsconfig.json webpack.config.js /code/
@@ -18,7 +13,7 @@ RUN npm install
 COPY frontend/src /code/frontend/src/
 RUN npm run build
 
-FROM ${ALPINE}
+FROM alpine:3.20.10
 
 # Upgrade installed packages (busybox and few others) before doing anything else
 # And install bash, GNU Libc Compatibility layer, Python 3 (including dev files), Jpeg Dev files (for Pillow) and Zlib,
@@ -39,11 +34,7 @@ RUN python3 -m venv environ && \
 	environ/bin/pip install --no-cache-dir -r requirements.txt && \
 	mkdir -p /var/www/judge/static /var/www/judge/media
 
-# The website's static files (about 31,000 files) get their own layer, which
-# is reused until one of them changes, so a code change doesn't copy and
-# store them again.
-COPY mog/static /code/mog/static/
-COPY --exclude=mog/static . /code/
+COPY . /code/
 COPY --from=frontend /code/frontend/static/frontend/dist/ /code/frontend/static/frontend/dist/
 
 # The static files are collected on every deploy, into the varwww volume (see
