@@ -9,6 +9,8 @@
 
 {% block title %}{{ post.name }}{% endblock %}
 
+{% block meta_description %}{% if post.meta_description %}{{ post.meta_description }}{% else %}{{ block.super }}{% endif %}{% endblock %}
+
 {% block metas %}
     <!--  Essential META Tags -->
     <meta property="og:title" content="{{post.name}}" />
@@ -19,17 +21,19 @@
 
     {% if post.meta_image %}
         <meta property="og:image" content="{{post.meta_image}}" />
+    {% else %}
+        <meta property="og:image" content="https://matcomgrader.com{% static 'mog/images/logo.png' %}" />
     {% endif %}
 
-    <meta property="og:url" content="http://matcomgrader.com{% url 'mog:post' post.pk post.slug %}" />
+    <meta property="og:url" content="https://matcomgrader.com{% url 'mog:post' post.pk post.slug %}" />
 
     <!--  Non-Essential, But Recommended -->
     <meta property="og:site_name" content='Matcom Online Grader' />
 
     <!--  Article META Tags -->
     <meta property="og:type" content="article"/>
-    <meta property="article:author' content="http://matcomgrader.com{% url 'mog:user' post.user.pk %}" />
-    <meta property="article:publisher" content="http://matcomgrader.com" />
+    <meta property="article:author" content="https://matcomgrader.com{% url 'mog:user' post.user.pk %}" />
+    <meta property="article:publisher" content="https://matcomgrader.com" />
     <meta property="article:published_time" content='{{post.creation_date | date:"c"}}' />
     <meta property="article:modified_time" content='{{post.modification_date | date:"c"}}' />
 {% endblock %}

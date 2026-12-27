@@ -46,11 +46,14 @@ def secure_html(html):
         tag.extract()
     # Remove all attributes starting with on-
     # to avoid js execution when events fired.
-    for tag in soup.findAll():
-        for attr in tag.attrs.keys():
-            if attr and attr.startswith("on"):
+    for tag in soup.find_all():
+        # Copy the keys: deleting while iterating the dict raises an error.
+        for attr in list(tag.attrs):
+            if attr and attr.lower().startswith("on"):
                 del tag[attr]
-    return soup.prettify()
+    # str() keeps the markup as written. prettify() put line breaks inside
+    # inline tags, which browsers show as spaces, as in "( <em>text</em> )".
+    return str(soup)
 
 
 def user_rating(user):
