@@ -1,4 +1,6 @@
 from django import template
+
+from api.models import Message
 from mog.gating import (
     is_admin_or_judge_for_problem,
     user_is_admin,
@@ -41,7 +43,7 @@ def can_see_judgment_details_of(user, submission):
 
 @register.filter()
 def can_send_message_to(user1, user2):
-    return user1.is_authenticated and user1 != user2
+    return Message.can_be_sent(user1, user2)
 
 
 @register.filter()

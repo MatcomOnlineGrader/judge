@@ -1021,9 +1021,14 @@ msgstr "Crear Institución"
 msgid "Create"
 msgstr "Crear"
 
-#: mog/templates/mog/message/_message_received.html:18
+#: mog/templates/mog/message/_message_received.html:20
 msgid "Reply"
 msgstr "Responder"
+
+#: mog/templates/mog/message/_message_received.html:24
+#: mog/templates/mog/user/profile.html:78
+msgid "You need to accept some problem to be able to send messages."
+msgstr "Necesitas aceptar algún problema para poder enviar mensajes."
 
 #: mog/templates/mog/post/_post.html:9
 msgid "by"

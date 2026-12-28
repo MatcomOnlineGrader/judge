@@ -66,11 +66,18 @@
                 <div class="col-md-3 text-center">
                     {% include 'mog/user/_image.html' with user=user_in_profile %}
                     {% if user.is_authenticated and user != user_in_profile %}
-                        <a class="btn btn-primary btn-block margin-top-5" data-toggle="modal" data-target="#send-message">
-                            <i class="glyphicon glyphicon-envelope"></i> {% trans 'Send a message' %}
-                        </a>
+                        {% if user|can_send_message_to:user_in_profile %}
+                            <a class="btn btn-primary btn-block margin-top-5" data-toggle="modal" data-target="#send-message">
+                                <i class="glyphicon glyphicon-envelope"></i> {% trans 'Send a message' %}
+                            </a>
 
-                        {% include 'mog/message/_send_message.html' with target=user_in_profile %}
+                            {% include 'mog/message/_send_message.html' with target=user_in_profile %}
+                        {% else %}
+                            <div class="alert alert-danger secure info fade in margin-top-5" role="alert">
+                                <i class="glyphicon glyphicon-envelope"></i>
+                                {% trans "You need to accept some problem to be able to send messages." %}
+                            </div>
+                        {% endif %}
                     {% endif %}
                 </div>
             </div>

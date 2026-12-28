@@ -631,6 +631,21 @@ class Message(models.Model):
             ),
         )
 
+    @staticmethod
+    def can_be_sent(source, target):
+        """
+        A user can send a message to another user if the user is active,
+        different from the target, and has some problem accepted (the
+        number of points should be positive).
+        """
+        return (
+            source.is_authenticated
+            and source.is_active
+            and source != target
+            and hasattr(source, "profile")
+            and source.profile.points > 0
+        )
+
 
 class Division(models.Model):
     title = models.CharField(max_length=50)
