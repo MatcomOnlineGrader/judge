@@ -46,9 +46,11 @@
                                 <label class="">Created by</label>
                                 {% include 'mog/user/_link.html' with user=feedback.sender %}
                                 {% if user|is_admin or user == feedback.assigned %}
-                                <a class="btn btn-primary btn-block margin-top-5" data-toggle="modal" data-target="#send-message">
-                                    <i class="glyphicon glyphicon-envelope"></i> {% trans 'Send a message' %}
-                                </a>
+                                    {% if user|can_send_message_to:feedback.sender %}
+                                        <a class="btn btn-primary btn-block margin-top-5" data-toggle="modal" data-target="#send-message">
+                                            <i class="glyphicon glyphicon-envelope"></i> {% trans 'Send a message' %}
+                                        </a>
+                                    {% endif %}
                                 {% endif %}
                             </div>
                         </div>
@@ -95,8 +97,10 @@
         </form>
 
         {% if user|is_admin or user == feedback.assigned %}
-        {% url 'mog:feedback_view' feedback.id as redirect_url %}
-        {% include 'mog/message/_send_message.html' with target=feedback.sender redirect_url=redirect_url %}
+            {% if user|can_send_message_to:feedback.sender %}
+                {% url 'mog:feedback_view' feedback.id as redirect_url %}
+                {% include 'mog/message/_send_message.html' with target=feedback.sender redirect_url=redirect_url %}
+            {% endif %}
         {% endif %}
 
         {% if feedback.screenshot %}
