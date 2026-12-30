@@ -28,6 +28,7 @@ x-grader: &grader
   command: bash -c "bash grader-firewall.sh && exec /opt/environ/bin/python3 manage.py grader --isolate"
   init: true
   stop_grace_period: 10m
+  restart: unless-stopped
   volumes:
     - problems:/problems
   # NET_ADMIN: grader-firewall.sh, and isolate brings up loopback in each
@@ -43,6 +44,8 @@ x-grader: &grader
   ulimits:
     stack: -1
 
+# Every service the site needs has `restart: unless-stopped`: without it, Docker
+# leaves the container stopped when the server reboots.
 services:
   database:
     image: postgres:16
@@ -56,6 +59,7 @@ services:
       # for instant rollback. Roll back by reverting image->postgres:11.5 and
       # this mount->pgdb, then `up`. Delete `pgdb` only after PG 16 is confirmed good.
       - pgdb16:/var/lib/postgresql/data
+    restart: unless-stopped
   api:
     build:
       context: ../..
@@ -67,6 +71,7 @@ services:
       - problems:/problems
     depends_on:
       - database
+    restart: unless-stopped
   nginx:
     image: nginx:stable-alpine
     cpuset: *other_cores
