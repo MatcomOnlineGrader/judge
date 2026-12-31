@@ -32,9 +32,11 @@ hours after the backup, `run.sh resticprofile check` reads a random tenth of the
 verifies it. The logs are in `/var/log/judge-backup`.
 
 [Healthchecks.io](https://healthchecks.io) watches both jobs, one check each.
-resticprofile pings `/start` when a job starts, the check's URL when it succeeds
-and `/fail` when it fails, so an alert comes both when a run fails and when it
-never runs at all.
+Cron runs them through `backup/monitor.sh`, which pings `/start` when a job
+starts, the check's URL when it succeeds and `/fail` when it fails. The pings are
+sent from outside the job, so a failure at any step is reported, also one before
+the backup container starts. When the server can't ping at all, the alert comes
+because no ping arrives in time.
 
 ## Secrets
 
@@ -95,7 +97,7 @@ new server. The download holds the users' data, so delete it when done.
 
 ```bash
 backup/run.sh restic snapshots                 # list the snapshots
-backup/backup.sh                               # run a backup now (server)
+backup/monitor.sh BACKUP backup/backup.sh      # run a backup now (server)
 backup/run.sh resticprofile check              # verify the repository
 backup/run.sh restic ls latest /database       # list files in a snapshot
 ```
