@@ -48,10 +48,6 @@ args=(
     -v judge-backup-cache:/cache
 )
 [[ -t 0 && -t 1 ]] && args+=(-t)
-# healthchecks.env (server only) holds the Healthchecks.io ping URLs.
-for env in "$secrets"/*.env; do
-    [[ -f $env ]] && args+=(--env-file "$env")
-done
 [[ -n ${JUDGE_DATABASE_DUMP:-} ]] && args+=(-v "$JUDGE_DATABASE_DUMP:/database:ro")
 if docker volume inspect "$varwww" >/dev/null 2>&1; then
     args+=(--mount "type=volume,src=$varwww,dst=/media,volume-subpath=media,readonly")

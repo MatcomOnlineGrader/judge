@@ -16,15 +16,6 @@ default:
     # No dump, or a truncated one, fails the run before any snapshot is taken.
     run-before:
       - "/app/check-dump.sh /database/judge.sql"
-{{- if .Env.HEALTHCHECKS_BACKUP_URL }}
-    # Healthchecks.io alerts when a run fails or never pings at all.
-    send-before:
-      - url: "{{ .Env.HEALTHCHECKS_BACKUP_URL }}/start"
-    send-after:
-      - url: "{{ .Env.HEALTHCHECKS_BACKUP_URL }}"
-    send-after-fail:
-      - url: "{{ .Env.HEALTHCHECKS_BACKUP_URL }}/fail"
-{{- end }}
 
   # Keeps 7 daily, 4 weekly and 6 monthly snapshots. Deleting the data they no
   # longer use (prune) rewrites pack files in Dropbox, so it runs once a week
@@ -39,11 +30,3 @@ default:
   # Weekly: downloads a random tenth of the repository and verifies it.
   check:
     read-data-subset: "10%"
-{{- if .Env.HEALTHCHECKS_CHECK_URL }}
-    send-before:
-      - url: "{{ .Env.HEALTHCHECKS_CHECK_URL }}/start"
-    send-after:
-      - url: "{{ .Env.HEALTHCHECKS_CHECK_URL }}"
-    send-after-fail:
-      - url: "{{ .Env.HEALTHCHECKS_CHECK_URL }}/fail"
-{{- end }}
